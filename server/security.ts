@@ -32,6 +32,7 @@ const KEY = SECRET || crypto.randomBytes(32).toString("hex");
 
 const csv = (v?: string) => (v ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
 const ADMIN_EMAILS = new Set(csv(process.env.ADMIN_EMAILS));
+export const adminEmails = () => [...ADMIN_EMAILS];
 /** Optional: restrict sign-in to college domains, e.g. "college.edu,student.college.edu". Admins always allowed. */
 const ALLOWED_DOMAINS = csv(process.env.ALLOWED_EMAIL_DOMAINS);
 

@@ -10,10 +10,11 @@ import { embeddingText } from "./matching";
 import { findMatches, type Query } from "./matcher";
 import {
   AuthError, GOOGLE_CLIENT_ID, MAX_IMAGE_BYTES, authConfigured, clearSessionCookie, csrfGuard, devLoginEnabled,
-  emailAllowed, isAdminEmail, rateLimit, requireAdmin, requireUser, session, setSessionCookie, sniffImage,
+  adminEmails, emailAllowed, isAdminEmail, rateLimit, requireAdmin, requireUser, session, setSessionCookie, sniffImage,
   verifyGoogleCredential,
 } from "./security";
 import { JsonStore, createStore, type StoredImage } from "./store";
+import { emailEnabled, notify, type NotifyInput } from "./notify";
 import { CATEGORIES, type Descriptor, type Item, type PublicItem, type SessionUser } from "./types";
 
 const PORT = Number(process.env.PORT ?? 3000);
@@ -70,6 +71,11 @@ const itemQuery = (i: Item): Query => ({
 });
 const openOpposite = async (type: Item["type"]) => (await db.items()).filter((i) => i.type !== type && i.status !== "resolved");
 const loadImage = (url: string) => db.getImage(url);
+const itemLink = (id: string) => `/item/${id}`;
+const NOTIFY_MIN_SCORE = 55;
+/** Fire-and-forget: notifications run after the response and never fail the request. */
+const bg = (p: Promise<unknown>) => { p.catch((e) => console.error("[notify]", e)); };
+
 const byNewest = <T extends { created_at: string }>(a: T, b: T) => b.created_at.localeCompare(a.created_at);
 
 /**
@@ -234,6 +240,26 @@ app.post("/api/items", requireUser, rateLimit({ windowMs: 60_000, max: 10 }), ah
     limit: 3, verify: true, toPublic: (i) => toPublic(i, user), loadImage,
   });
   res.status(201).json({ item: toPublic(item, user), matches });
+
+  // Tell the people on the other side of each likely match. The poster already sees matches on screen.
+  bg((async () => {
+    const byId = new Map((await db.items()).map((i) => [i.id, i]));
+    const out: NotifyInput[] = [];
+    for (const m of matches) {
+      const other = byId.get(m.item.id);
+      // Score, not the confidence label: text-only reports (no photo) are always "low" confidence
+      // but are exactly the ones that most need a heads-up.
+      if (!other || m.score < NOTIFY_MIN_SCORE || other.reporter_id === user.sub) continue;
+      out.push(item.type === "found"
+        ? { to: other.contact_email, kind: "match_found", link: itemLink(item.id),
+            title: `Possible match for your lost "${other.title}"`,
+            body: `Someone just reported finding "${item.title}" at ${item.location}. It looks like your item (${m.score}% match). Open it and submit a claim with proof of ownership.` }
+        : { to: other.contact_email, kind: "match_found", link: itemLink(other.id),
+            title: `Someone may be looking for "${other.title}"`,
+            body: `A student reported losing "${item.title}", which looks like the item you found (${m.score}% match). They can claim it; staff verify before anything is handed over.` });
+    }
+    await notify(db, out);
+  })());
 }));
 
 /** SnapSearch: compare an analysed photo against found items. */
@@ -285,6 +311,18 @@ app.post("/api/claims", requireUser, rateLimit({ windowMs: 10 * 60_000, max: 5 }
   if (item.status === "open") await db.updateItem(item.id, { status: "claimed" });
   // Contact details are NOT returned. Staff verify the proof first.
   res.status(201).json({ ok: true });
+
+  bg(notify(db, [
+    { to: user.email, kind: "claim_submitted", link: "/me",
+      title: `Claim received for "${item.title}"`,
+      body: "Staff will check your proof of ownership. You will get a notification and an email as soon as they decide." },
+    { to: item.contact_email, kind: "claim_received", link: itemLink(item.id),
+      title: `Someone claimed "${item.title}" that you found`,
+      body: "Staff are verifying their proof. You don't need to do anything; we will tell you when it is returned." },
+    ...adminEmails().map((to): NotifyInput => ({ to, kind: "claim_new_admin", link: "/admin",
+      title: `New claim to review: "${item.title}"`,
+      body: `${user.name} submitted a claim with proof. Review it on the staff desk.` })),
+  ]));
 }));
 
 app.get("/api/claims/mine", requireUser, ah(async (req, res) => {
@@ -300,6 +338,19 @@ app.get("/api/claims/mine", requireUser, ah(async (req, res) => {
   );
 }));
 
+/* ---------- notifications ---------- */
+app.get("/api/notifications", requireUser, ah(async (req, res) => {
+  const list = await db.notifications(req.user!.email.toLowerCase(), 50);
+  res.json({ notifications: list, unread: list.filter((n) => !n.read).length });
+}));
+
+app.post("/api/notifications/read", requireUser, ah(async (req, res) => {
+  const parsed = z.object({ ids: z.array(z.string().max(64)).max(100).optional() }).safeParse(req.body ?? {});
+  if (!parsed.success) return badRequest(res, parsed.error);
+  await db.markNotificationsRead(req.user!.email.toLowerCase(), parsed.data.ids);
+  res.json({ ok: true });
+}));
+
 /* ---------- admin API ---------- */
 const admin = express.Router();
 admin.use(requireAdmin);
@@ -312,14 +363,36 @@ admin.get("/items", ah(async (_req, res) => {
 admin.patch("/items/:id", ah(async (req, res) => {
   const parsed = z.object({ status: z.enum(["open", "claimed", "resolved"]) }).safeParse(req.body);
   if (!parsed.success) return badRequest(res, parsed.error);
+  const before = await db.item(req.params.id);
+  if (!before) return res.status(404).json({ error: "Item not found" });
   const item = await db.updateItem(req.params.id, { status: parsed.data.status });
   if (!item) return res.status(404).json({ error: "Item not found" });
   res.json({ ok: true });
+  if (before.status !== item.status) {
+    const label = { open: "open again", claimed: "being claimed", resolved: "resolved" }[item.status];
+    bg(notify(db, [{ to: item.contact_email, kind: "item_status", link: itemLink(item.id),
+      title: `Your report "${item.title}" is now ${label}`,
+      body: item.status === "resolved"
+        ? `Staff marked your ${item.type} report as resolved.`
+        : `Staff changed the status of your ${item.type} report to "${item.status}".` }]));
+  }
 }));
 
 admin.delete("/items/:id", ah(async (req, res) => {
+  const item = await db.item(req.params.id);
+  const pending = (await db.claims()).filter((c) => c.item_id === req.params.id && c.status === "pending");
   if (!(await db.deleteItem(req.params.id))) return res.status(404).json({ error: "Item not found" });
   res.json({ ok: true });
+  if (item) {
+    bg(notify(db, [
+      { to: item.contact_email, kind: "item_removed", link: "/me",
+        title: `Your report "${item.title}" was removed`,
+        body: "Staff removed this report. Visit the lost & found desk if you think this was a mistake." },
+      ...pending.map((c): NotifyInput => ({ to: c.claimer_email, kind: "item_removed", link: "/me",
+        title: `"${item.title}" is no longer listed`,
+        body: "Staff removed the item you claimed, so your claim was closed. Visit the desk if you still need help." })),
+    ]));
+  }
 }));
 
 admin.get("/claims", ah(async (_req, res) => {
@@ -342,16 +415,45 @@ admin.post("/claims/:id/:decision", ah(async (req, res) => {
   if (claim.status !== "pending") return res.status(409).json({ error: `Claim is already ${claim.status}.` });
 
   const siblings = (await db.claims()).filter((c) => c.item_id === claim.item_id && c.id !== claim.id && c.status === "pending");
+  const item = await db.item(claim.item_id);
+  const title = item?.title ?? "the item";
+  const out: NotifyInput[] = [];
   if (decision === "approve") {
     await db.updateClaim(claim.id, { status: "approved" });
     await db.updateItem(claim.item_id, { status: "resolved" });
     // One item, one owner: close out competing claims.
     for (const other of siblings) await db.updateClaim(other.id, { status: "rejected" });
+
+    out.push({ to: claim.claimer_email, kind: "claim_approved", link: "/me",
+      title: `Approved: "${title}" is yours`,
+      body: `Staff verified your proof. Collect it from the lost & found desk with your student / staff ID (${claim.student_id}).` });
+    if (item) out.push({ to: item.contact_email, kind: "item_returned", link: itemLink(item.id),
+      title: `"${title}" is going back to its owner`,
+      body: "Staff verified the owner's claim on the item you found. Thank you for handing it in!" });
+    for (const other of siblings) out.push({ to: other.claimer_email, kind: "claim_rejected", link: "/me",
+      title: `Claim closed: "${title}"`,
+      body: "Staff verified another person as the owner of this item, so your claim was closed. If yours is still missing, keep your lost report open; we will tell you if a new match turns up." });
+
+    // The owner's own open lost report(s) for this kind of item are done now: close them and tell them.
+    if (item) {
+      const lost = (await db.items()).filter((i) => i.type === "lost" && i.status !== "resolved" && i.category === item.category &&
+        (i.reporter_id === claim.claimer_id || i.contact_email.toLowerCase() === claim.claimer_email.toLowerCase()));
+      for (const l of lost) {
+        await db.updateItem(l.id, { status: "resolved" });
+        out.push({ to: l.contact_email, kind: "lost_resolved", link: itemLink(l.id),
+          title: `Your lost report "${l.title}" is closed`,
+          body: `It was matched to the found item "${title}" and your claim was approved. Collect it from the lost & found desk.` });
+      }
+    }
   } else {
     await db.updateClaim(claim.id, { status: "rejected" });
-    if (siblings.length === 0) await db.updateItem(claim.item_id, { status: "open" });
+    if (siblings.length === 0 && item && item.status !== "resolved") await db.updateItem(claim.item_id, { status: "open" });
+    out.push({ to: claim.claimer_email, kind: "claim_rejected", link: "/me",
+      title: `Claim not approved: "${title}"`,
+      body: "Your proof didn't match what staff have on record. If you think this is wrong, visit the lost & found desk with extra proof (receipt, photo, lock screen)." });
   }
   res.json({ ok: true });
+  bg(notify(db, out));
 }));
 
 admin.get("/stats", ah(async (_req, res) => {
@@ -422,6 +524,7 @@ async function start() {
     console.log(`SnapTrace on http://localhost:${PORT}`);
     console.log(`  Storage: ${db.kind}`);
     console.log(`  AI: ${aiEnabled ? aiModel : "off (set GEMINI_API_KEY)"}`);
+    console.log(`  Email: ${emailEnabled ? "Resend" : "off (set RESEND_API_KEY), in-app notifications only"}`);
     console.log(`  Auth: ${GOOGLE_CLIENT_ID ? "Google" : devLoginEnabled ? "DEV LOGIN (local only)" : "off (set GOOGLE_CLIENT_ID)"}`);
   });
   backfillEmbeddings().catch((e) => console.error("[backfill]", e));

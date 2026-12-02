@@ -20,6 +20,12 @@ If you upload a **photo** of your bottle, SnapTrace shows the one that actually 
 5. **You see the best matches**, and *why* they matched ("same colour", "same brand", "both have a sticker on the lid").
 6. **You click "This is mine"** and prove it with a detail that isn't in the photo.
 7. **A staff member checks your proof.** Only after they approve do the owner and finder get each other's contact details.
+8. **Everyone is kept in the loop.** A bell in the header (and an email, if set up) tells you when:
+   - a found item that looks like your lost one is posted (works even if you didn't add a photo),
+   - someone claims the item you found,
+   - staff approve or reject your claim, or give the item to someone else,
+   - your lost report is closed because you got your item back.
+   Staff get a notification for every new claim to review.
 
 That's it. No one's email is shown publicly, and no one can claim an item without staff checking it.
 
@@ -99,10 +105,14 @@ What to put in `.env`:
 | `ADMIN_EMAILS` | Your email = you become staff | Just type it |
 | `SESSION_SECRET` | A random password for cookies | Run `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | The online database | Supabase → Project Settings → API |
+| `RESEND_API_KEY` (optional) | Sends notification emails | resend.com → API Keys |
+| `EMAIL_FROM` (optional) | Who the emails come from | A sender on a domain you verified in Resend |
+| `APP_URL` (optional) | Your site's address, used in email links | Render sets this for you |
 
 Don't have all of these yet?
 - No Gemini key → the app still runs, photo search is just turned off.
 - No Supabase → data is saved in a local file instead.
+- No Resend key → no emails, but notifications still show in the app's bell.
 - No Google login → set `DEV_LOGIN=1` to sign in by typing an email (only works on your computer, never live).
 
 Other commands:
@@ -122,7 +132,8 @@ npm start        # run the production build
 2. **Google Cloud:** create an OAuth client ID (Web). Add your live website URL under *Authorised JavaScript origins*.
 3. **Render:** *New → Blueprint* → pick this repo. It reads [`render.yaml`](render.yaml). Fill in
    `GEMINI_API_KEY`, `GOOGLE_CLIENT_ID`, `ADMIN_EMAILS`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`.
-   `SESSION_SECRET` is created for you.
+   `SESSION_SECRET` is created for you. Add `RESEND_API_KEY` and `EMAIL_FROM` if you want emails.
+   Already set up before notifications were added? Run `schema.sql` once more (it's safe to re-run) to create the `notifications` table.
 4. Copy the live URL Render gives you and add it in Google Cloud (step 2).
 
 ---

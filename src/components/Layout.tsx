@@ -20,6 +20,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import { useAuth } from '../lib/auth';
+import NotificationBell from './NotificationBell';
 
 const LINKS = [
   { to: '/browse', label: 'Browse' },
@@ -78,15 +79,21 @@ function Navbar() {
             </NavLink>
           ))}
         </nav>
-        <div className="hidden md:block">{account}</div>
+        <div className="hidden items-center gap-2 md:flex">
+          {user && <NotificationBell />}
+          {account}
+        </div>
+        <div className="flex items-center gap-1 md:hidden">
+          {user && <NotificationBell />}
         <button
-          className="rounded-full p-2 text-ink md:hidden"
+          className="rounded-full p-2 text-ink"
           aria-label={open ? 'Close menu' : 'Open menu'}
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
         >
           {open ? <X className="size-5" /> : <Menu className="size-5" />}
         </button>
+        </div>
       </div>
       {open && (
         <nav className="border-t border-line bg-canvas px-4 pb-4 pt-2 md:hidden">

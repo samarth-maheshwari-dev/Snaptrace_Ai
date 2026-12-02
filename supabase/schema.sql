@@ -45,3 +45,17 @@ alter table public.claims enable row level security;
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('item-images', 'item-images', true, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
 on conflict (id) do nothing;
+
+-- In-app notifications (also mirrored to email when RESEND_API_KEY is set).
+create table if not exists public.notifications (
+  id         text primary key,
+  recipient  text not null,       -- lowercased email
+  kind       text not null,
+  title      text not null,
+  body       text not null,
+  link       text,
+  read       boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index if not exists notifications_recipient_idx on public.notifications (recipient, created_at desc);
+alter table public.notifications enable row level security;

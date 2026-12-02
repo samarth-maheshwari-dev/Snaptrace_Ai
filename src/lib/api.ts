@@ -1,5 +1,5 @@
 import type {
-  AdminStats, Category, ClaimWithItem, Descriptor, Item, Match, MyClaim, PublicItem, SessionUser,
+  AdminStats, AppNotification, Category, ClaimWithItem, Descriptor, Item, Match, MyClaim, PublicItem, SessionUser,
 } from '../types';
 
 export class ApiError extends Error {
@@ -63,6 +63,8 @@ export const api = {
     logout: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST' }),
   },
   myClaims: () => request<MyClaim[]>('/api/claims/mine'),
+  notifications: () => request<{ notifications: AppNotification[]; unread: number }>('/api/notifications'),
+  markRead: (ids?: string[]) => request<{ ok: true }>('/api/notifications/read', { method: 'POST', body: json(ids ? { ids } : {}) }),
 
   listItems: (f: ListFilters = {}) => {
     const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][]);
