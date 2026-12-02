@@ -87,3 +87,27 @@ export interface Match {
   /** Set when Gemini compared the two items directly. */
   verified?: { probability: number; note: string };
 }
+
+export type NotificationKind =
+  | "match_found"
+  | "claim_received"
+  | "claim_submitted"
+  | "claim_new_admin"
+  | "claim_approved"
+  | "claim_rejected"
+  | "item_returned"
+  | "lost_resolved"
+  | "item_status"
+  | "item_removed";
+
+/** In-app notification. Recipient is keyed by (lowercased) email so staff (from ADMIN_EMAILS) can receive them too. */
+export interface Notification {
+  id: string;
+  recipient: string;
+  kind: NotificationKind;
+  title: string;
+  body: string;
+  link?: string;
+  read: boolean;
+  created_at: string;
+}

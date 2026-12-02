@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { buildSeedItems } from "./seed";
-import type { Claim, Item } from "./types";
+import type { Claim, Item, Notification } from "./types";
 
 /**
  * Persistence behind one interface:
@@ -24,6 +24,10 @@ export interface Store {
   claim(id: string): Promise<Claim | undefined>;
   addClaim(claim: Claim): Promise<void>;
   updateClaim(id: string, patch: Partial<Claim>): Promise<void>;
+  notifications(recipient: string, limit?: number): Promise<Notification[]>;
+  addNotifications(list: Notification[]): Promise<void>;
+  /** Marks the recipient's notifications read: the given ids, or all when ids is omitted. */
+  markNotificationsRead(recipient: string, ids?: string[]): Promise<void>;
   /** Saves an item photo, returns the URL to store on the item. */
   putImage(name: string, buf: Buffer, mime: string): Promise<string>;
   /** Loads a stored photo (for AI verification). Undefined for seed SVGs / missing files. */
@@ -110,6 +114,18 @@ export class SupabaseStore implements Store {
   async updateClaim(id: string, patch: Partial<Claim>) {
     this.check(await this.sb.from("claims").update(patch).eq("id", id), "update claim");
   }
+  async notifications(recipient: string, limit = 50) {
+    const r = await this.sb.from("notifications").select("*").eq("recipient", recipient).order("created_at", { ascending: false }).limit(limit);
+    return (this.check(r, "list notifications") as Notification[]).map(clean);
+  }
+  async addNotifications(list: Notification[]) {
+    if (list.length) this.check(await this.sb.from("notifications").insert(list), "insert notifications");
+  }
+  async markNotificationsRead(recipient: string, ids?: string[]) {
+    let q = this.sb.from("notifications").update({ read: true }).eq("recipient", recipient).eq("read", false);
+    if (ids) q = q.in("id", ids);
+    this.check(await q, "mark notifications read");
+  }
   async putImage(name: string, buf: Buffer, mime: string) {
     const { error } = await this.sb.storage.from(BUCKET).upload(name, buf, { contentType: mime, upsert: false });
     if (error) throw new Error(`[supabase] upload: ${error.message}`);
@@ -124,7 +140,7 @@ export class SupabaseStore implements Store {
 }
 
 /* ============================== Local JSON ============================== */
-interface DbShape { items: Item[]; claims: Claim[] }
+interface DbShape { items: Item[]; claims: Claim[]; notifications?: Notification[] }
 
 export class JsonStore implements Store {
   readonly kind = "json" as const;
@@ -183,6 +199,20 @@ export class JsonStore implements Store {
   async updateClaim(id: string, patch: Partial<Claim>) {
     const c = this.data.claims.find((x) => x.id === id);
     if (c) Object.assign(c, patch);
+    this.write();
+  }
+  async notifications(recipient: string, limit = 50) {
+    return (this.data.notifications ?? []).filter((n) => n.recipient === recipient)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, limit);
+  }
+  async addNotifications(list: Notification[]) {
+    if (!list.length) return;
+    (this.data.notifications ??= []).push(...list);
+    this.write();
+  }
+  async markNotificationsRead(recipient: string, ids?: string[]) {
+    const want = ids ? new Set(ids) : null;
+    for (const n of this.data.notifications ?? []) if (n.recipient === recipient && (!want || want.has(n.id))) n.read = true;
     this.write();
   }
   async putImage(name: string, buf: Buffer) {

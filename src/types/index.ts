@@ -25,3 +25,13 @@ export interface AdminStats {
   postsLast7Days: { date: string; posted: number }[];
   byCategory: { name: string; value: number }[];
 }
+
+export interface AppNotification {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  link?: string;
+  read: boolean;
+  created_at: string;
+}
