@@ -59,3 +59,31 @@ create table if not exists public.notifications (
 );
 create index if not exists notifications_recipient_idx on public.notifications (recipient, created_at desc);
 alter table public.notifications enable row level security;
+
+-- Handover: after a claim is approved, owner and finder agree how and when to meet (desk or in person).
+create table if not exists public.handovers (
+  id           text primary key,
+  claim_id     text not null unique,
+  item_id      text not null,
+  item_title   text not null,
+  owner_id     text not null,
+  owner_email  text not null,
+  owner_name   text not null,
+  finder_id    text,
+  finder_email text not null,
+  finder_name  text not null,
+  method       text check (method in ('desk', 'meet')),
+  place        text,
+  meet_at      timestamptz,
+  proposed_by  text check (proposed_by in ('owner', 'finder')),
+  status       text not null default 'arranging' check (status in ('arranging', 'scheduled', 'completed', 'cancelled')),
+  owner_done   boolean not null default false,
+  finder_done  boolean not null default false,
+  reminded     boolean not null default false,
+  messages     jsonb not null default '[]'::jsonb,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now()
+);
+create index if not exists handovers_owner_idx on public.handovers (owner_id);
+create index if not exists handovers_finder_idx on public.handovers (finder_email);
+alter table public.handovers enable row level security;

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Check, LogOut, Trash2, X } from 'lucide-react';
-import type { AdminStats, ClaimWithItem, Item } from '../types';
+import type { AdminStats, ClaimWithItem, Item, PublicHandover } from '../types';
+import { HandoverRow } from './MyActivityPage';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { RequireSignIn } from '../components/SignIn';
@@ -11,7 +12,7 @@ import { ItemThumb } from '../components/ItemCard';
 import { TypeBadge } from '../components/Badges';
 import { useToast } from '../components/Toast';
 
-type Tab = 'claims' | 'items' | 'overview';
+type Tab = 'claims' | 'handovers' | 'items' | 'overview';
 
 export default function AdminPage() {
   const { user } = useAuth();
@@ -38,6 +39,7 @@ function Dashboard() {
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [items, setItems] = useState<Item[]>([]);
   const [claims, setClaims] = useState<ClaimWithItem[]>([]);
+  const [handovers, setHandovers] = useState<PublicHandover[]>([]);
   const [showAllClaims, setShowAllClaims] = useState(false);
 
   const handleErr = useCallback((e: unknown) => {
@@ -46,8 +48,8 @@ function Dashboard() {
 
   const refresh = useCallback(async () => {
     try {
-      const [s, i, c] = await Promise.all([api.admin.stats(), api.admin.items(), api.admin.claims()]);
-      setStats(s); setItems(i); setClaims(c);
+      const [s, i, c, h] = await Promise.all([api.admin.stats(), api.admin.items(), api.admin.claims(), api.admin.handovers()]);
+      setStats(s); setItems(i); setClaims(c); setHandovers(h);
     } catch (e) {
       handleErr(e);
     }
@@ -59,7 +61,7 @@ function Dashboard() {
     try {
       await api.admin.decide(c.id, decision);
       toast('success', decision === 'approve' ? 'Claim approved' : 'Claim rejected',
-        decision === 'approve' && c.item ? `Put ${c.claimer_email} in touch with ${c.item.contact_email}.` : undefined);
+        decision === 'approve' ? 'Owner and finder were notified and can now arrange the handover (see the Handovers tab).' : undefined);
       refresh();
     } catch (e) { handleErr(e); }
   }
@@ -75,6 +77,7 @@ function Dashboard() {
 
   const visibleClaims = showAllClaims ? claims : claims.filter((c) => c.status === 'pending');
   const pending = claims.filter((c) => c.status === 'pending').length;
+  const activeHandovers = handovers.filter((h) => h.status === 'arranging' || h.status === 'scheduled').length;
 
   return (
     <div className="container-page py-10">
@@ -105,7 +108,7 @@ function Dashboard() {
       )}
 
       <div className="mt-10 flex gap-1 border-b border-line" role="tablist">
-        {([['claims', `Claims${pending ? ` (${pending})` : ''}`], ['items', 'Items'], ['overview', 'Overview']] as const).map(([k, label]) => (
+        {([['claims', `Claims${pending ? ` (${pending})` : ''}`], ['handovers', `Handovers${activeHandovers ? ` (${activeHandovers})` : ''}`], ['items', 'Items'], ['overview', 'Overview']] as const).map(([k, label]) => (
           <button
             key={k}
             role="tab"
@@ -162,6 +165,13 @@ function Dashboard() {
               </div>
             </article>
           ))}
+        </div>
+      )}
+
+      {tab === 'handovers' && (
+        <div className="mt-6 space-y-3">
+          {handovers.length === 0 ? <p className="card p-6 text-sm text-muted">No handovers yet. They start when you approve a claim.</p>
+            : handovers.map((h) => <HandoverRow key={h.id} h={h} />)}
         </div>
       )}
 

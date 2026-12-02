@@ -15,6 +15,7 @@ import {
 } from "./security";
 import { JsonStore, createStore, type StoredImage } from "./store";
 import { emailEnabled, notify, type NotifyInput } from "./notify";
+import { adminHandovers, approvalNotices, createHandover, handoverRouter, startHandoverReminders } from "./handover";
 import { CATEGORIES, type Descriptor, type Item, type PublicItem, type SessionUser } from "./types";
 
 const PORT = Number(process.env.PORT ?? 3000);
@@ -351,6 +352,8 @@ app.post("/api/notifications/read", requireUser, ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
+app.use("/api/handovers", handoverRouter(db));
+
 /* ---------- admin API ---------- */
 const admin = express.Router();
 admin.use(requireAdmin);
@@ -383,6 +386,11 @@ admin.delete("/items/:id", ah(async (req, res) => {
   const pending = (await db.claims()).filter((c) => c.item_id === req.params.id && c.status === "pending");
   if (!(await db.deleteItem(req.params.id))) return res.status(404).json({ error: "Item not found" });
   res.json({ ok: true });
+  for (const h of await db.handovers()) {
+    if (h.item_id === req.params.id && h.status !== "completed" && h.status !== "cancelled") {
+      await db.updateHandover(h.id, { status: "cancelled", updated_at: new Date().toISOString() });
+    }
+  }
   if (item) {
     bg(notify(db, [
       { to: item.contact_email, kind: "item_removed", link: "/me",
@@ -418,18 +426,23 @@ admin.post("/claims/:id/:decision", ah(async (req, res) => {
   const item = await db.item(claim.item_id);
   const title = item?.title ?? "the item";
   const out: NotifyInput[] = [];
+  let handoverId: string | undefined;
   if (decision === "approve") {
     await db.updateClaim(claim.id, { status: "approved" });
     await db.updateItem(claim.item_id, { status: "resolved" });
     // One item, one owner: close out competing claims.
     for (const other of siblings) await db.updateClaim(other.id, { status: "rejected" });
 
-    out.push({ to: claim.claimer_email, kind: "claim_approved", link: "/me",
-      title: `Approved: "${title}" is yours`,
-      body: `Staff verified your proof. Collect it from the lost & found desk with your student / staff ID (${claim.student_id}).` });
-    if (item) out.push({ to: item.contact_email, kind: "item_returned", link: itemLink(item.id),
-      title: `"${title}" is going back to its owner`,
-      body: "Staff verified the owner's claim on the item you found. Thank you for handing it in!" });
+    // Owner and finder now agree how/when to meet on the handover page.
+    if (item) {
+      const h = await createHandover(db, claim, item);
+      handoverId = h.id;
+      out.push(...approvalNotices(h, claim.student_id));
+    } else {
+      out.push({ to: claim.claimer_email, kind: "claim_approved", link: "/me",
+        title: `Approved: "${title}" is yours`,
+        body: `Staff verified your proof. Collect it from the lost & found desk with your student / staff ID (${claim.student_id}).` });
+    }
     for (const other of siblings) out.push({ to: other.claimer_email, kind: "claim_rejected", link: "/me",
       title: `Claim closed: "${title}"`,
       body: "Staff verified another person as the owner of this item, so your claim was closed. If yours is still missing, keep your lost report open; we will tell you if a new match turns up." });
@@ -442,7 +455,7 @@ admin.post("/claims/:id/:decision", ah(async (req, res) => {
         await db.updateItem(l.id, { status: "resolved" });
         out.push({ to: l.contact_email, kind: "lost_resolved", link: itemLink(l.id),
           title: `Your lost report "${l.title}" is closed`,
-          body: `It was matched to the found item "${title}" and your claim was approved. Collect it from the lost & found desk.` });
+          body: `It was matched to the found item "${title}" and your claim was approved. Arrange the handover on SnapTrace.` });
       }
     }
   } else {
@@ -452,9 +465,11 @@ admin.post("/claims/:id/:decision", ah(async (req, res) => {
       title: `Claim not approved: "${title}"`,
       body: "Your proof didn't match what staff have on record. If you think this is wrong, visit the lost & found desk with extra proof (receipt, photo, lock screen)." });
   }
-  res.json({ ok: true });
+  res.json({ ok: true, handoverId });
   bg(notify(db, out));
 }));
+
+admin.get("/handovers", adminHandovers(db));
 
 admin.get("/stats", ah(async (_req, res) => {
   const items = await db.items();
@@ -527,6 +542,7 @@ async function start() {
     console.log(`  Email: ${emailEnabled ? "Resend" : "off (set RESEND_API_KEY), in-app notifications only"}`);
     console.log(`  Auth: ${GOOGLE_CLIENT_ID ? "Google" : devLoginEnabled ? "DEV LOGIN (local only)" : "off (set GOOGLE_CLIENT_ID)"}`);
   });
+  startHandoverReminders(db);
   backfillEmbeddings().catch((e) => console.error("[backfill]", e));
 }
 

@@ -1,5 +1,5 @@
 import type {
-  AdminStats, AppNotification, Category, ClaimWithItem, Descriptor, Item, Match, MyClaim, PublicItem, SessionUser,
+  AdminStats, AppNotification, Category, ClaimWithItem, Descriptor, Item, Match, MyClaim, PublicHandover, PublicItem, SessionUser,
 } from '../types';
 
 export class ApiError extends Error {
@@ -64,6 +64,16 @@ export const api = {
   },
   myClaims: () => request<MyClaim[]>('/api/claims/mine'),
   notifications: () => request<{ notifications: AppNotification[]; unread: number }>('/api/notifications'),
+  handovers: {
+    mine: () => request<PublicHandover[]>('/api/handovers/mine'),
+    get: (id: string) => request<PublicHandover>(`/api/handovers/${encodeURIComponent(id)}`),
+    propose: (id: string, input: { method: 'desk' | 'meet'; place?: string; meet_at: string }) =>
+      request<PublicHandover>(`/api/handovers/${encodeURIComponent(id)}/propose`, { method: 'POST', body: json(input) }),
+    accept: (id: string) => request<PublicHandover>(`/api/handovers/${encodeURIComponent(id)}/accept`, { method: 'POST' }),
+    message: (id: string, text: string) =>
+      request<PublicHandover>(`/api/handovers/${encodeURIComponent(id)}/messages`, { method: 'POST', body: json({ text }) }),
+    done: (id: string) => request<PublicHandover>(`/api/handovers/${encodeURIComponent(id)}/done`, { method: 'POST' }),
+  },
   markRead: (ids?: string[]) => request<{ ok: true }>('/api/notifications/read', { method: 'POST', body: json(ids ? { ids } : {}) }),
 
   listItems: (f: ListFilters = {}) => {
@@ -85,7 +95,8 @@ export const api = {
     setStatus: (id: string, status: Item['status']) =>
       request<{ ok: true }>(`/api/admin/items/${id}`, { method: 'PATCH', body: json({ status }) }),
     deleteItem: (id: string) => request<{ ok: true }>(`/api/admin/items/${id}`, { method: 'DELETE' }),
+    handovers: () => request<PublicHandover[]>('/api/admin/handovers', {}),
     decide: (claimId: string, decision: 'approve' | 'reject') =>
-      request<{ ok: true }>(`/api/admin/claims/${claimId}/${decision}`, { method: 'POST' }),
+      request<{ ok: true; handoverId?: string }>(`/api/admin/claims/${claimId}/${decision}`, { method: 'POST' }),
   },
 };

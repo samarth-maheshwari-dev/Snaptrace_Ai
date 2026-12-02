@@ -1,29 +1,65 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { MyClaim, PublicItem } from '../types';
+import type { MyClaim, PublicHandover, PublicItem } from '../types';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { timeAgo } from '../lib/catalog';
 import ItemCard, { ItemThumb } from '../components/ItemCard';
 import { RequireSignIn } from '../components/SignIn';
 
+const HANDOVER_STATUS: Record<PublicHandover['status'], { label: string; cls: string }> = {
+  arranging: { label: 'Pick a time', cls: 'bg-warning-soft text-warning' },
+  scheduled: { label: 'Scheduled', cls: 'bg-accent/10 text-accent' },
+  completed: { label: 'Returned', cls: 'bg-success-soft text-success' },
+  cancelled: { label: 'Cancelled', cls: 'bg-sunken text-muted' },
+};
+
+export function HandoverRow({ h }: { h: PublicHandover }) {
+  const st = HANDOVER_STATUS[h.status];
+  const who = h.my_role === 'owner' ? `Found by ${h.finder_name}` : h.my_role === 'finder' ? `Owner: ${h.owner_name}` : `${h.owner_name} · found by ${h.finder_name}`;
+  const needsMe = h.status === 'arranging' && h.my_role !== 'staff' && (!h.meet_at || h.proposed_by !== h.my_role);
+  const plan = h.meet_at ? `${h.place}, ${new Date(h.meet_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : 'No time yet';
+  return (
+    <Link to={`/handover/${h.id}`} className="card flex items-center gap-4 p-4 hover:border-ink">
+      <div className="min-w-0 flex-1">
+        <p className="font-medium">{h.item_title}</p>
+        <p className="text-sm text-muted">{who} · {plan}</p>
+        {needsMe && <p className="mt-1 text-sm font-medium text-accent">Action needed: {h.meet_at ? 'accept or suggest a time' : 'choose how and when to meet'}</p>}
+      </div>
+      <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium ${st.cls}`}>{st.label}</span>
+    </Link>
+  );
+}
+
 const CLAIM_STATUS: Record<MyClaim['status'], { label: string; cls: string; help: string }> = {
   pending: { label: 'Under review', cls: 'bg-warning-soft text-warning', help: 'Staff are checking your proof.' },
-  approved: { label: 'Approved', cls: 'bg-success-soft text-success', help: 'Staff will email you to arrange pickup.' },
+  approved: { label: 'Approved', cls: 'bg-success-soft text-success', help: 'Arrange the handover below.' },
   rejected: { label: 'Not approved', cls: 'bg-sunken text-muted', help: "Your proof didn't match. Visit the desk if you think this is wrong." },
 };
 
 function Activity() {
   const [items, setItems] = useState<PublicItem[] | null>(null);
   const [claims, setClaims] = useState<MyClaim[] | null>(null);
+  const [handovers, setHandovers] = useState<PublicHandover[]>([]);
 
   useEffect(() => {
     api.listItems({ mine: '1' }).then(setItems).catch(() => setItems([]));
     api.myClaims().then(setClaims).catch(() => setClaims([]));
+    api.handovers.mine().then(setHandovers).catch(() => setHandovers([]));
   }, []);
 
   return (
     <div className="space-y-14">
+      {handovers.length > 0 && (
+        <section>
+          <h2 className="font-display text-3xl">Handovers</h2>
+          <p className="mt-1 text-sm text-muted">Verified matches. Agree how and when the item changes hands.</p>
+          <div className="mt-5 space-y-3">
+            {handovers.map((h) => <HandoverRow key={h.id} h={h} />)}
+          </div>
+        </section>
+      )}
+
       <section>
         <h2 className="font-display text-3xl">Your claims</h2>
         <div className="mt-5 space-y-3">

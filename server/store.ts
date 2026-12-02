@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { buildSeedItems } from "./seed";
-import type { Claim, Item, Notification } from "./types";
+import type { Claim, Handover, Item, Notification } from "./types";
 
 /**
  * Persistence behind one interface:
@@ -28,6 +28,10 @@ export interface Store {
   addNotifications(list: Notification[]): Promise<void>;
   /** Marks the recipient's notifications read: the given ids, or all when ids is omitted. */
   markNotificationsRead(recipient: string, ids?: string[]): Promise<void>;
+  handovers(): Promise<Handover[]>;
+  handover(id: string): Promise<Handover | undefined>;
+  addHandover(h: Handover): Promise<void>;
+  updateHandover(id: string, patch: Partial<Handover>): Promise<Handover | undefined>;
   /** Saves an item photo, returns the URL to store on the item. */
   putImage(name: string, buf: Buffer, mime: string): Promise<string>;
   /** Loads a stored photo (for AI verification). Undefined for seed SVGs / missing files. */
@@ -126,6 +130,20 @@ export class SupabaseStore implements Store {
     if (ids) q = q.in("id", ids);
     this.check(await q, "mark notifications read");
   }
+  async handovers() {
+    return (this.check(await this.sb.from("handovers").select("*"), "list handovers") as Handover[]).map(clean);
+  }
+  async handover(id: string) {
+    const row = this.check(await this.sb.from("handovers").select("*").eq("id", id).maybeSingle(), "get handover") as Handover | null;
+    return row ? clean(row) : undefined;
+  }
+  async addHandover(h: Handover) {
+    this.check(await this.sb.from("handovers").insert(h), "insert handover");
+  }
+  async updateHandover(id: string, patch: Partial<Handover>) {
+    const row = this.check(await this.sb.from("handovers").update(patch).eq("id", id).select().maybeSingle(), "update handover") as Handover | null;
+    return row ? clean(row) : undefined;
+  }
   async putImage(name: string, buf: Buffer, mime: string) {
     const { error } = await this.sb.storage.from(BUCKET).upload(name, buf, { contentType: mime, upsert: false });
     if (error) throw new Error(`[supabase] upload: ${error.message}`);
@@ -140,7 +158,7 @@ export class SupabaseStore implements Store {
 }
 
 /* ============================== Local JSON ============================== */
-interface DbShape { items: Item[]; claims: Claim[]; notifications?: Notification[] }
+interface DbShape { items: Item[]; claims: Claim[]; notifications?: Notification[]; handovers?: Handover[] }
 
 export class JsonStore implements Store {
   readonly kind = "json" as const;
@@ -214,6 +232,16 @@ export class JsonStore implements Store {
     const want = ids ? new Set(ids) : null;
     for (const n of this.data.notifications ?? []) if (n.recipient === recipient && (!want || want.has(n.id))) n.read = true;
     this.write();
+  }
+  async handovers() { return this.data.handovers ?? []; }
+  async handover(id: string) { return this.data.handovers?.find((h) => h.id === id); }
+  async addHandover(h: Handover) { (this.data.handovers ??= []).push(h); this.write(); }
+  async updateHandover(id: string, patch: Partial<Handover>) {
+    const h = this.data.handovers?.find((x) => x.id === id);
+    if (!h) return undefined;
+    Object.assign(h, patch);
+    this.write();
+    return h;
   }
   async putImage(name: string, buf: Buffer) {
     fs.writeFileSync(path.join(this.uploadDir, path.basename(name)), buf);

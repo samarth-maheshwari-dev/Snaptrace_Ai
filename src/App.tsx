@@ -9,6 +9,7 @@ import BrowsePage from './pages/BrowsePage';
 import PostItemPage from './pages/PostItemPage';
 import SnapSearchPage from './pages/SnapSearchPage';
 import ItemDetailPage from './pages/ItemDetailPage';
+import HandoverPage from './pages/HandoverPage';
 // Admin pulls in recharts; most visitors never open it.
 const AdminPage = lazy(() => import('./pages/AdminPage'));
 
@@ -36,6 +37,7 @@ export default function App() {
             <Route path="search" element={<SnapSearchPage />} />
             <Route path="me" element={<MyActivityPage />} />
             <Route path="item/:id" element={<ItemDetailPage />} />
+            <Route path="handover/:id" element={<HandoverPage />} />
             <Route path="admin" element={<Suspense fallback={<div className="container-page py-24 text-muted">Loading…</div>}><AdminPage /></Suspense>} />
             {/* old URLs */}
             <Route path="post" element={<Navigate to="/report" replace />} />

@@ -98,7 +98,13 @@ export type NotificationKind =
   | "item_returned"
   | "lost_resolved"
   | "item_status"
-  | "item_removed";
+  | "item_removed"
+  | "handover_proposed"
+  | "handover_scheduled"
+  | "handover_message"
+  | "handover_reminder"
+  | "handover_completed"
+  | "handover_desk";
 
 /** In-app notification. Recipient is keyed by (lowercased) email so staff (from ADMIN_EMAILS) can receive them too. */
 export interface Notification {
@@ -110,4 +116,45 @@ export interface Notification {
   link?: string;
   read: boolean;
   created_at: string;
+}
+
+export type HandoverRole = "owner" | "finder";
+export type HandoverMethod = "desk" | "meet";
+export type HandoverStatus = "arranging" | "scheduled" | "completed" | "cancelled";
+
+export interface HandoverMessage {
+  id: string;
+  from: HandoverRole | "staff";
+  name: string;
+  text: string;
+  at: string;
+}
+
+/**
+ * Created when staff approve a claim: the place where owner and finder agree how and when the
+ * item changes hands. Contact details are never exposed; everything goes through the portal.
+ */
+export interface Handover {
+  id: string;
+  claim_id: string;
+  item_id: string;
+  item_title: string;
+  owner_id: string;
+  owner_email: string;
+  owner_name: string;
+  finder_id?: string;
+  finder_email: string;
+  finder_name: string;
+  method?: HandoverMethod;
+  place?: string;
+  /** ISO time of the meeting / desk visit. */
+  meet_at?: string;
+  proposed_by?: HandoverRole;
+  status: HandoverStatus;
+  owner_done: boolean;
+  finder_done: boolean;
+  reminded: boolean;
+  messages: HandoverMessage[];
+  created_at: string;
+  updated_at: string;
 }
